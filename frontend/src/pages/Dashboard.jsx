@@ -1,157 +1,231 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import Cookies from 'js-cookie';
-import { LogIn, LogOut, Clock, Activity, LogOut as LogoutIcon } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-
-const API_URL = "http://localhost:5000/api";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Activity, LogIn, LogOut, Clock3, ShieldAlert } from "lucide-react";
+import { api } from "../lib/api";
+import { clearAuth, getStoredUser, getToken } from "../lib/auth";
 
 function Dashboard() {
-  const [activeSession, setActiveSession] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [duration, setDuration] = useState("00:00:00");
   const navigate = useNavigate();
+  const [portalStatus, setPortalStatus] = useState("Checked Out");
+  const [activeAttendance, setActiveAttendance] = useState(null);
+  const [currentTimeIst, setCurrentTimeIst] = useState("--:--:--");
+  const [history, setHistory] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [message, setMessage] = useState("");
+  const user = getStoredUser();
 
-  const token = Cookies.get("token");
+  const loadDashboard = async () => {
+    try {
+      const [statusResponse, historyResponse] = await Promise.all([
+        api.get("/attendance/status"),
+        api.get("/attendance/history"),
+      ]);
+      setPortalStatus(statusResponse.data.status);
+      setActiveAttendance(statusResponse.data.activeAttendance);
+      setCurrentTimeIst(statusResponse.data.currentTimeIst);
+      setHistory(historyResponse.data.records || []);
+    } catch (error) {
+      if (error.response?.status === 401) {
+        clearAuth();
+        navigate("/");
+        return;
+      }
+      setMessage(error.response?.data?.message || "Unable to load dashboard");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    if (!token) return navigate("/login");
-    fetchStatus();
+    if (!getToken()) {
+      navigate("/");
+      return;
+    }
+
+    if (user?.isAdmin) {
+      navigate("/admin");
+      return;
+    }
+
+    void loadDashboard();
+  }, [navigate]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const formatter = new Intl.DateTimeFormat("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+        timeZone: "Asia/Kolkata",
+      });
+      setCurrentTimeIst(formatter.format(new Date()));
+    }, 1000);
+
+    return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    let interval;
-    if (activeSession) {
-      interval = setInterval(() => {
-        const start = new Date(activeSession.checkInTime).getTime();
-        const now = new Date().getTime();
-        const diff = new Date(now - start);
-        const hh = String(diff.getUTCHours()).padStart(2, '0');
-        const mm = String(diff.getUTCMinutes()).padStart(2, '0');
-        const ss = String(diff.getUTCSeconds()).padStart(2, '0');
-        setDuration(`${hh}:${mm}:${ss}`);
-      }, 1000);
-    } else {
-      setDuration("00:00:00");
-    }
-    return () => clearInterval(interval);
-  }, [activeSession]);
+  const handleAttendanceAction = async (endpoint) => {
+    setSubmitting(true);
+    setMessage("");
 
-  const fetchStatus = async () => {
     try {
-      const res = await axios.get(`${API_URL}/attendance/status`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setActiveSession(res.data.session);
-    } catch (err) {
-      if (err.response?.status === 401) {
-        Cookies.remove("token");
-        navigate("/login");
+      const response = await api.post(endpoint);
+      setMessage(response.data.message);
+      await loadDashboard();
+    } catch (error) {
+      if (error.response?.status === 401) {
+        clearAuth();
+        navigate("/");
+        return;
       }
-      console.error(err);
+      setMessage(error.response?.data?.message || "Attendance update failed");
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
-  const handleCheckIn = async () => {
-    setLoading(true);
+  const handleLogout = async () => {
     try {
-      await axios.post(`${API_URL}/attendance/check-in`, {}, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      fetchStatus();
-    } catch (err) {
-      alert(err.response?.data?.message || "Check-in failed");
-      setLoading(false);
-    }
-  };
-
-  const handleCheckOut = async () => {
-    setLoading(true);
-    try {
-      await axios.post(`${API_URL}/attendance/check-out`, {}, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setActiveSession(null);
-    } catch (err) {
-      alert(err.response?.data?.message || "Check-out failed");
+      await api.post("/auth/logout");
+    } catch {
+      // Local cleanup is still required even if the network request fails.
     } finally {
-        setLoading(false);
+      clearAuth();
+      navigate("/");
     }
-  };
-
-  const logout = () => {
-    Cookies.remove("token");
-    Cookies.remove("user");
-    navigate("/");
   };
 
   if (loading) {
-    return <div className="text-center py-20 animate-pulse text-xl text-blue-500">Loading Dashboard...</div>;
+    return (
+      <div className="grid min-h-screen place-items-center bg-slate-950 text-white">
+        Loading dashboard...
+      </div>
+    );
   }
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-[70vh] space-y-8 animate-in fade-in duration-500">
-      
-      <div className="w-full flex justify-end">
-         <button onClick={logout} className="flex gap-2 items-center text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 px-4 py-2 rounded-lg font-medium transition-colors">
-            <LogoutIcon className="w-5 h-5"/> Logout
-         </button>
-      </div>
-
-      <div className="glass-panel p-10 rounded-3xl w-full max-w-xl shadow-2xl flex flex-col items-center border-t-4 border-t-blue-500 relative overflow-hidden">
-        
-        {/* Glow behind */}
-        <div className={`absolute top-0 w-full h-full bg-gradient-to-b ${activeSession ? 'from-green-500/10' : 'from-blue-500/10'} to-transparent pointer-events-none transition-colors duration-1000`} />
-
-        <div className="z-10 flex flex-col items-center w-full">
-            <div className={`p-4 rounded-full mb-4 shadow-lg ${activeSession ? 'bg-green-500 shadow-green-500/50' : 'bg-gray-200 dark:bg-gray-800'}`}>
-               <Activity className={`w-8 h-8 ${activeSession ? 'text-white animate-pulse' : 'text-gray-400'}`} />
+    <div className="min-h-screen bg-[linear-gradient(145deg,_#ecfeff,_#f8fafc_38%,_#e2e8f0)] px-4 py-8 sm:px-6">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <header className="rounded-[2rem] bg-slate-950 p-6 text-white shadow-[0_30px_80px_rgba(15,23,42,0.24)] sm:p-8">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-3">
+              <p className="text-sm uppercase tracking-[0.3em] text-cyan-300">Attendance Dashboard</p>
+              <h1 className="font-display text-4xl">{user?.name}</h1>
+              <p className="text-slate-300">
+                {user?.role} {user?.subRole ? `• ${user.subRole}` : ""}
+              </p>
             </div>
 
-            <h2 className="text-3xl font-extrabold mb-2 text-gray-800 dark:text-gray-100">
-                {activeSession ? "Session Active" : "Ready to log"}
-            </h2>
-            <p className="text-gray-500 mb-8 max-w-sm text-center">
-                {activeSession 
-                ? "Your time is being recorded. Do not forget to mark OUT before leaving." 
-                : "Press Mark IN when you sit down at your workspace to start recording."}
-            </p>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-2xl border border-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:border-cyan-300 hover:text-cyan-200"
+            >
+              Logout
+            </button>
+          </div>
+        </header>
 
-            {activeSession && (
-                <div className="text-5xl font-mono font-bold tracking-tight text-blue-600 dark:text-blue-400 mb-8 drop-shadow-md">
-                    {duration}
+        <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+          <div className="rounded-[2rem] bg-white p-6 shadow-[0_24px_60px_rgba(14,116,144,0.12)] sm:p-8">
+            <div className="flex items-center gap-3 text-cyan-700">
+              <Activity className="h-6 w-6" />
+              <span className="text-sm font-semibold uppercase tracking-[0.3em]">Live status</span>
+            </div>
+
+            <div className="mt-6 grid gap-6 md:grid-cols-2">
+              <div className="rounded-[1.5rem] bg-slate-950 p-6 text-white">
+                <div className="flex items-center gap-2 text-sm text-cyan-300">
+                  <Clock3 className="h-4 w-4" />
+                  Current time (IST)
                 </div>
+                <div className="mt-4 font-display text-4xl">{currentTimeIst}</div>
+              </div>
+
+              <div className="rounded-[1.5rem] border border-slate-200 bg-slate-50 p-6">
+                <p className="text-sm uppercase tracking-[0.3em] text-slate-500">Status</p>
+                <div className="mt-4 text-3xl font-semibold text-slate-950">{portalStatus}</div>
+                <p className="mt-3 text-sm text-slate-600">
+                  {activeAttendance
+                    ? `Checked in at ${new Date(activeAttendance.checkInTime).toLocaleString("en-IN", {
+                        timeZone: "Asia/Kolkata",
+                      })}`
+                    : "No active attendance session right now."}
+                </p>
+              </div>
+            </div>
+
+            {message && (
+              <div className="mt-6 rounded-2xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm text-cyan-800">
+                {message}
+              </div>
             )}
 
-            <div className="grid grid-cols-2 gap-4 w-full">
-            <button 
-                onClick={handleCheckIn}
-                disabled={activeSession}
-                className={`py-4 flex flex-col items-center justify-center gap-2 rounded-2xl font-bold transition-all ${
-                activeSession 
-                ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 cursor-not-allowed border border-gray-200 dark:border-gray-700' 
-                : 'bg-green-500 hover:bg-green-600 text-white shadow-xl shadow-green-500/30 hover:-translate-y-1 active:scale-95'
-                }`}
-            >
-                <LogIn className="w-6 h-6" /> Mark IN
-            </button>
-            <button 
-                onClick={handleCheckOut}
-                disabled={!activeSession}
-                className={`py-4 flex flex-col items-center justify-center gap-2 rounded-2xl font-bold transition-all ${
-                !activeSession 
-                ? 'bg-gray-100 dark:bg-gray-800 text-gray-400 cursor-not-allowed border border-gray-200 dark:border-gray-700' 
-                : 'bg-red-500 hover:bg-red-600 text-white shadow-xl shadow-red-500/30 hover:-translate-y-1 active:scale-95'
-                }`}
-            >
-                <LogOut className="w-6 h-6" /> Mark OUT
-            </button>
-            </div>
-        </div>
-      </div>
+            <div className="mt-8 grid gap-4 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={Boolean(activeAttendance) || submitting}
+                onClick={() => handleAttendanceAction("/attendance/check-in")}
+                className="flex min-h-32 items-center justify-center gap-3 rounded-[1.75rem] bg-emerald-500 px-6 py-5 text-lg font-semibold text-white transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-emerald-200"
+              >
+                <LogIn className="h-6 w-6" />
+                Mark IN
+              </button>
 
+              <button
+                type="button"
+                disabled={!activeAttendance || submitting}
+                onClick={() => handleAttendanceAction("/attendance/check-out")}
+                className="flex min-h-32 items-center justify-center gap-3 rounded-[1.75rem] bg-rose-500 px-6 py-5 text-lg font-semibold text-white transition hover:bg-rose-400 disabled:cursor-not-allowed disabled:bg-rose-200"
+              >
+                <LogOut className="h-6 w-6" />
+                Mark OUT
+              </button>
+            </div>
+          </div>
+
+          <aside className="rounded-[2rem] bg-white p-6 shadow-[0_24px_60px_rgba(15,23,42,0.08)] sm:p-8">
+            <div className="flex items-center gap-3 text-slate-700">
+              <ShieldAlert className="h-5 w-5 text-cyan-700" />
+              <span className="text-sm font-semibold uppercase tracking-[0.3em]">Recent activity</span>
+            </div>
+
+            <div className="mt-6 space-y-4">
+              {history.length === 0 && (
+                <div className="rounded-2xl border border-dashed border-slate-200 px-4 py-6 text-sm text-slate-500">
+                  Your attendance history will appear here after your first check-out.
+                </div>
+              )}
+
+              {history.map((entry) => (
+                <div key={entry.id} className="rounded-2xl border border-slate-200 px-4 py-4">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="font-semibold text-slate-900">
+                        {new Date(entry.checkInTime).toLocaleString("en-IN", {
+                          timeZone: "Asia/Kolkata",
+                        })}
+                      </p>
+                      <p className="mt-2 text-sm text-slate-600">
+                        {entry.checkOutTime
+                          ? `Out: ${new Date(entry.checkOutTime).toLocaleString("en-IN", {
+                              timeZone: "Asia/Kolkata",
+                            })}`
+                          : "Still active"}
+                      </p>
+                    </div>
+                    <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-slate-600">
+                      {entry.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </aside>
+        </section>
+      </div>
     </div>
   );
 }

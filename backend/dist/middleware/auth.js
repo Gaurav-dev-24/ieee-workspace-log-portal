@@ -3,20 +3,44 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.requireAuth = void 0;
-const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
-const requireAuth = (req, res, next) => {
+exports.requireAdmin = exports.requireAuth = void 0;
+const prisma_1 = __importDefault(require("../utils/prisma"));
+const auth_1 = require("../utils/auth");
+const unauthorized = (res, message = "Unauthorized") => res.status(401).json({ message });
+const requireAuth = async (req, res, next) => {
     const token = req.header("Authorization")?.replace("Bearer ", "");
     if (!token) {
-        return res.status(401).json({ message: "No token provided, authorization denied" });
+        return unauthorized(res, "No token provided");
     }
     try {
-        const decoded = jsonwebtoken_1.default.verify(token, process.env.JWT_SECRET || "default_secret");
+        const decoded = (0, auth_1.verifyJwt)(token);
+        const session = await prisma_1.default.session.findUnique({
+            where: { jwtId: decoded.sid },
+        });
+        if (!session ||
+            session.revokedAt ||
+            session.userId !== decoded.sub ||
+            session.expiresAt.getTime() <= Date.now()) {
+            return unauthorized(res, "Session expired");
+        }
+        await prisma_1.default.session.update({
+            where: { id: session.id },
+            data: { lastSeenAt: new Date() },
+        });
         req.user = decoded;
         next();
     }
     catch (error) {
-        res.status(401).json({ message: "Token is not valid" });
+        return unauthorized(res, "Token is not valid");
     }
 };
 exports.requireAuth = requireAuth;
+const requireAdmin = async (req, res, next) => {
+    await (0, exports.requireAuth)(req, res, async () => {
+        if (!req.user?.isAdmin) {
+            return res.status(403).json({ message: "Admin access required" });
+        }
+        next();
+    });
+};
+exports.requireAdmin = requireAdmin;

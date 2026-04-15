@@ -13,40 +13,80 @@ enum Role {
   VISITOR
 }
 
-enum Status {
-  active
-  completed
-  auto_closed
+enum AttendanceStatus {
+  ACTIVE
+  COMPLETED
+  AUTO_CLOSED
 }
 
 model User {
-  id              String    @id @default(uuid())
-  role            Role
-  subRole         String?   // "IEEE Student", "Non-IEEE Student", "IEEE Faculty Advisor", "SOU Professor"
-  name            String
-  email           String?   @unique
-  membershipId    String?   @unique
-  passwordHash    String?
-  enrollmentNo    String?
-  contactNo       String?
-  college         String?
-  branch          String?
-  semester        String?
-  division        String?
-  designation     String?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id             String          @id @default(uuid())
+  role           Role
+  subRole        String?
+  name           String
+  email          String?         @unique
+  membershipId   String?         @unique
+  passwordHash   String?
+  enrollmentNo   String?
+  contactNo      String?
+  college        String?
+  branch         String?
+  semester       String?
+  division       String?
+  designation    String?
+  isAdmin        Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  attendances    Attendance[]
+  sessions       Session[]
+  passwordResets PasswordReset[]
+}
 
-  sessions        Session[]
+model Attendance {
+  id              String           @id @default(uuid())
+  userId          String
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nameSnapshot    String
+  roleSnapshot    Role
+  subRoleSnapshot String?
+  checkInTime     DateTime         @default(now())
+  checkOutTime    DateTime?
+  durationMinutes Int?
+  status          AttendanceStatus @default(ACTIVE)
+  syncedToSheets  Boolean          @default(false)
+  syncAttempts    Int              @default(0)
+  lastSyncError   String?
+  syncedAt        DateTime?
+  autoClosedAt    DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([userId, status])
+  @@index([checkInTime])
+  @@index([syncedToSheets, status])
 }
 
 model Session {
-  id              String    @id @default(uuid())
-  userId          String
-  user            User      @relation(fields: [userId], references: [id])
-  checkInTime     DateTime  @default(now())
-  checkOutTime    DateTime?
-  durationMinutes Int?
-  status          Status    @default(active)
-  syncedToSheets  Boolean   @default(false)
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jwtId      String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime  @default(now())
+  createdAt  DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  otpHash   String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt])
 }

@@ -1,9 +1,18 @@
 import { google } from "googleapis";
 import dotenv from "dotenv";
+import { Attendance, User } from "@prisma/client";
+import { formatDurationLabel, formatIstDateTime } from "./time";
 
 dotenv.config();
 
 const SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
+
+const hasSheetsConfig = () =>
+  Boolean(
+    process.env.GOOGLE_SHEET_ID &&
+      process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL &&
+      process.env.GOOGLE_PRIVATE_KEY
+  );
 
 const auth = new google.auth.GoogleAuth({
   credentials: {
@@ -13,26 +22,34 @@ const auth = new google.auth.GoogleAuth({
   scopes: SCOPES,
 });
 
-export const appendToSheet = async (data: any[]) => {
-  if (!process.env.GOOGLE_SHEET_ID || !process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL) {
-    console.log("No Google Sheets env variables found. Skipping sheets sync.");
-    return;
+export const appendAttendanceToSheet = async (
+  attendance: Attendance,
+  user: User
+) => {
+  if (!hasSheetsConfig()) {
+    throw new Error("Google Sheets environment variables are not configured");
   }
 
-  try {
-    const sheets = google.sheets({ version: "v4", auth });
-    
-    await sheets.spreadsheets.values.append({
-      spreadsheetId: process.env.GOOGLE_SHEET_ID,
-      range: "Sheet1!A:G", // Assuming columns A to G
-      valueInputOption: "USER_ENTERED",
-      requestBody: {
-        values: [data],
-      },
-    });
-    console.log("Successfully pushed to Google Sheets");
-  } catch (error) {
-    console.error("Failed to append to Google Sheets:", error);
-    throw error;
+  if (!attendance.checkOutTime || attendance.durationMinutes === null) {
+    throw new Error("Attendance record is incomplete");
   }
+
+  const sheets = google.sheets({ version: "v4", auth });
+  const row = [
+    formatIstDateTime(attendance.checkInTime),
+    user.name,
+    user.role,
+    user.subRole || "",
+    formatIstDateTime(attendance.checkOutTime),
+    formatDurationLabel(attendance.durationMinutes),
+  ];
+
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: process.env.GOOGLE_SHEET_ID,
+    range: "Sheet1!A:F",
+    valueInputOption: "USER_ENTERED",
+    requestBody: {
+      values: [row],
+    },
+  });
 };

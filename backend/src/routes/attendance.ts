@@ -1,108 +1,116 @@
 import express from "express";
-import { requireAuth, AuthRequest } from "../middleware/auth";
 import prisma from "../utils/prisma";
-import { appendToSheet } from "../utils/googleSheets";
-import { format } from "date-fns-tz";
+import { requireAuth, AuthRequest } from "../middleware/auth";
+import { formatIstDateTime, formatIstTime, getNow } from "../utils/time";
+import { syncAttendanceRecord } from "../utils/attendanceSync";
+import { AttendanceStatus } from "@prisma/client";
 
 const router = express.Router();
 
-// Helper for IST timezone
-const formatToIST = (date: Date) => {
-  return format(date, "yyyy-MM-dd HH:mm:ss", { timeZone: "Asia/Kolkata" });
+const buildAttendanceState = (attendance: any | null) => {
+  if (!attendance) {
+    return "Checked Out";
+  }
+
+  return attendance.status === "ACTIVE" ? "Checked In" : "Checked Out";
 };
 
+router.get("/status", requireAuth, async (req: AuthRequest, res) => {
+  const activeAttendance = await prisma.attendance.findFirst({
+    where: {
+      userId: req.user!.sub,
+      status: AttendanceStatus.ACTIVE,
+    },
+    orderBy: { checkInTime: "desc" },
+  });
+
+  return res.json({
+    status: buildAttendanceState(activeAttendance),
+    activeAttendance,
+    currentTimeIst: formatIstTime(getNow()),
+    currentDateTimeIst: formatIstDateTime(getNow()),
+  });
+});
+
 router.post("/check-in", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const userId = req.user.id;
+  const user = await prisma.user.findUnique({
+    where: { id: req.user!.sub },
+  });
 
-    // Check if there is an active session
-    const activeSession = await prisma.session.findFirst({
-      where: { userId, status: "active" }
-    });
-
-    if (activeSession) {
-      return res.status(400).json({ message: "You already have an active session" });
-    }
-
-    const session = await prisma.session.create({
-      data: {
-        userId,
-        status: "active"
-      }
-    });
-
-    res.json({ message: "Checked in successfully", session });
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).json({ message: "Server Error during Check-In" });
+  if (!user) {
+    return res.status(404).json({ message: "User not found" });
   }
+
+  const existingActive = await prisma.attendance.findFirst({
+    where: { userId: user.id, status: AttendanceStatus.ACTIVE },
+  });
+
+  if (existingActive) {
+    return res.status(400).json({ message: "You already have an active check-in" });
+  }
+
+  const attendance = await prisma.attendance.create({
+    data: {
+      userId: user.id,
+      nameSnapshot: user.name,
+      roleSnapshot: user.role,
+      subRoleSnapshot: user.subRole,
+    },
+  });
+
+  return res.json({
+    message: "Checked in successfully",
+    attendance,
+    currentDateTimeIst: formatIstDateTime(attendance.checkInTime),
+  });
 });
 
 router.post("/check-out", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const userId = req.user.id;
+  const activeAttendance = await prisma.attendance.findFirst({
+    where: {
+      userId: req.user!.sub,
+      status: AttendanceStatus.ACTIVE,
+    },
+    include: { user: true },
+    orderBy: { checkInTime: "desc" },
+  });
 
-    const activeSession = await prisma.session.findFirst({
-      where: { userId, status: "active" },
-      include: { user: true }
-    });
-
-    if (!activeSession) {
-      return res.status(404).json({ message: "No active session found" });
-    }
-
-    const checkOutTime = new Date();
-    const durationMs = checkOutTime.getTime() - activeSession.checkInTime.getTime();
-    const durationMinutes = Math.floor(durationMs / 60000);
-
-    const session = await prisma.session.update({
-      where: { id: activeSession.id },
-      data: {
-        checkOutTime,
-        durationMinutes,
-        status: "completed"
-      }
-    });
-
-    // Run Google Sheets append in background
-    setTimeout(async () => {
-      try {
-        const row = [
-          activeSession.user.name,
-          activeSession.user.role,
-          activeSession.user.subRole || "N/A",
-          formatToIST(activeSession.checkInTime),
-          formatToIST(checkOutTime),
-          String(durationMinutes),
-          formatToIST(new Date()).split(' ')[0]
-        ];
-        await appendToSheet(row);
-        await prisma.session.update({
-          where: { id: session.id },
-          data: { syncedToSheets: true }
-        });
-      } catch (sheetErr) {
-        console.error("Sheet sync failed but check-out succeeded.", sheetErr);
-      }
-    }, 0);
-
-    res.json({ message: "Checked out successfully", session });
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).json({ message: "Server Error during Check-Out" });
+  if (!activeAttendance) {
+    return res.status(404).json({ message: "No active check-in found" });
   }
+
+  const checkOutTime = getNow();
+  const durationMinutes = Math.max(
+    1,
+    Math.round((checkOutTime.getTime() - activeAttendance.checkInTime.getTime()) / 60000)
+  );
+
+  const attendance = await prisma.attendance.update({
+    where: { id: activeAttendance.id },
+    data: {
+      checkOutTime,
+      durationMinutes,
+      status: AttendanceStatus.COMPLETED,
+    },
+  });
+
+  void syncAttendanceRecord(attendance.id);
+
+  return res.json({
+    message: "Checked out successfully",
+    attendance,
+    currentDateTimeIst: formatIstDateTime(checkOutTime),
+  });
 });
 
-router.get("/status", requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const userId = req.user.id;
-    const activeSession = await prisma.session.findFirst({
-      where: { userId, status: "active" }
-    });
-    res.json({ active: !!activeSession, session: activeSession });
-  } catch (err: any) {
-    res.status(500).json({ message: "Server Error" });
-  }
+router.get("/history", requireAuth, async (req: AuthRequest, res) => {
+  const records = await prisma.attendance.findMany({
+    where: { userId: req.user!.sub },
+    orderBy: { checkInTime: "desc" },
+    take: 20,
+  });
+
+  return res.json({ records });
 });
 
 export default router;
