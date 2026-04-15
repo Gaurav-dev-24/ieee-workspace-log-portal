@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  FACULTY
+  VISITOR
+}
+
+enum Status {
+  active
+  completed
+  auto_closed
+}
+
+model User {
+  id              String    @id @default(uuid())
+  role            Role
+  subRole         String?   // "IEEE Student", "Non-IEEE Student", "IEEE Faculty Advisor", "SOU Professor"
+  name            String
+  email           String?   @unique
+  membershipId    String?   @unique
+  passwordHash    String?
+  enrollmentNo    String?
+  contactNo       String?
+  college         String?
+  branch          String?
+  semester        String?
+  division        String?
+  designation     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  sessions        Session[]
+}
+
+model Session {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id])
+  checkInTime     DateTime  @default(now())
+  checkOutTime    DateTime?
+  durationMinutes Int?
+  status          Status    @default(active)
+  syncedToSheets  Boolean   @default(false)
+}

@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+:root {
+  --background: 220 33% 98%;
+  --foreground: 220 20% 15%;
+  --primary: 224 82% 56%;
+  --primary-foreground: 210 40% 98%;
+  --glass: rgba(255, 255, 255, 0.7);
+  --glass-border: rgba(255, 255, 255, 0.5);
+}
+
+.dark {
+  --background: 224 71% 4%;
+  --foreground: 213 31% 91%;
+  --primary: 224 82% 56%;
+  --primary-foreground: 210 40% 98%;
+  --glass: rgba(17, 24, 39, 0.7);
+  --glass-border: rgba(255, 255, 255, 0.1);
+}
+
+* {
+  border-color: theme(colors.gray.200);
+}
+.dark * {
+  border-color: theme(colors.gray.800);
+}
+
+body {
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: color 0.3s, background-color 0.3s;
+  font-family: 'Inter', system-ui, sans-serif;
+}
+
+.glass-panel {
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+}
